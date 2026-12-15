@@ -139,6 +139,8 @@ check at runtime: the **audience** (the API the new token is for) decides each e
 permissions, of any policy type, Cedar included. Requires Keycloak 26.8; on 26.7 the executor is disabled
 and Keycloak logs a warning at startup.
 
+The full guide, with setup, policy examples and troubleshooting: [`TOKEN_EXCHANGE.md`](TOKEN_EXCHANGE.md).
+
 ### How It Works
 
 1. A requester (for example an AI agent) exchanges a user's token for a token for `documents-api`.
