@@ -62,7 +62,8 @@ $KCADM create roles -r "$REALM" -s name=document-writer
 $KCADM create roles -r "$REALM" -s name=document-editor
 for user in alice:document-reader bob:document-writer carol:document-editor; do
   name=${user%%:*}; role=${user#*:}
-  $KCADM create users -r "$REALM" -s "username=$name" -s "email=$name@example.com" -s emailVerified=true -s enabled=true
+  $KCADM create users -r "$REALM" -s "username=$name" -s "email=$name@example.com" -s emailVerified=true -s enabled=true \
+    -s "firstName=${name^}" -s lastName=Demo
   $KCADM set-password -r "$REALM" --username "$name" --new-password "$name"
   $KCADM add-roles -r "$REALM" --uusername "$name" --rolename "$role"
 done
@@ -92,5 +93,80 @@ create_tool "$MCP" delete_customer
 set_schema "$MCP" "$POLICIES/mcp-server/schema.cedarschema"
 create_policy "$MCP" "$POLICIES/mcp-server/tools.cedar"
 create_permission "$MCP" call-tool-permission '["get_customer","list_customers","delete_customer"]' call '["tools"]'
+
+# Token exchange (phase 0 experiment), checked by tests/e2e/exchange.sh. Needs the executor, registered
+# from Keycloak 26.8 on.
+EXECUTOR=token-exchange-permission-enforcer
+if ! $KCADM get serverinfo --fields "providers(client-policy-executor(providers($EXECUTOR)))" | grep -q "\"$EXECUTOR\""; then
+  log "Token exchange: skipped, executor $EXECUTOR not available (needs Keycloak 26.8+)"
+  log "Done"
+  exit 0
+fi
+
+# add_audience <client id> <audience clientId>: tokens of the client include the audience
+add_audience() {
+  $KCADM create "clients/$1/protocol-mappers/models" -r "$REALM" -s "name=aud-$2" -s protocol=openid-connect \
+    -s protocolMapper=oidc-audience-mapper -s "config.\"included.client.audience\"=$2" \
+    -s 'config."access.token.claim"=true' -s 'config."introspection.token.claim"=true'
+}
+
+# opt_in_exchange <client id> <policies json>: the opt in resource token-exchange, and a resource
+# permission on it with the given policies
+opt_in_exchange() {
+  $KCADM create "clients/$1/authz/resource-server/resource" -r "$REALM" -s name=token-exchange
+  $KCADM create "clients/$1/authz/resource-server/permission/resource" -r "$REALM" \
+    -s name=token-exchange-permission -s 'resources=["token-exchange"]' -s "policies=$2"
+}
+
+log "Token exchange: client scopes documents:read and documents:write"
+READ_SCOPE=$($KCADM create client-scopes -r "$REALM" -i -s name=documents:read -s protocol=openid-connect \
+  -s 'attributes."include.in.token.scope"=true')
+WRITE_SCOPE=$($KCADM create client-scopes -r "$REALM" -i -s name=documents:write -s protocol=openid-connect \
+  -s 'attributes."include.in.token.scope"=true')
+
+log "Token exchange: the planner, other-agent and no-sa-agent may exchange tokens for documents-api, reports-api and billing-api"
+OTHER=$($KCADM create clients -r "$REALM" -i -s clientId=other-agent -s secret=other-agent-secret -s enabled=true \
+  -s serviceAccountsEnabled=true)
+# no-sa-agent: a confidential client without a service account (allowed by Keycloak's standard exchange)
+NOSA=$($KCADM create clients -r "$REALM" -i -s clientId=no-sa-agent -s secret=no-sa-agent-secret -s enabled=true \
+  -s serviceAccountsEnabled=false)
+for requester in "$AGENT" "$OTHER" "$NOSA"; do
+  $KCADM update "clients/$requester" -r "$REALM" -s 'attributes."standard.token.exchange.enabled"=true'
+  $KCADM update "clients/$requester/optional-client-scopes/$READ_SCOPE" -r "$REALM"
+  $KCADM update "clients/$requester/optional-client-scopes/$WRITE_SCOPE" -r "$REALM"
+  for audience in documents-api reports-api billing-api; do add_audience "$requester" "$audience"; done
+done
+
+log "Token exchange: alice-app, whose user tokens include the planner, other-agent and no-sa-agent in aud"
+APP=$($KCADM create clients -r "$REALM" -i -s clientId=alice-app -s secret=alice-app-secret -s enabled=true \
+  -s standardFlowEnabled=false -s directAccessGrantsEnabled=true)
+add_audience "$APP" "$PLANNER"
+add_audience "$APP" other-agent
+add_audience "$APP" no-sa-agent
+
+log "Token exchange: documents-api opts in with a Cedar policy"
+create_policy "$DOCS" "$POLICIES/documents-api/token-exchange.cedar"
+opt_in_exchange "$DOCS" '["token-exchange"]'
+
+log "Token exchange: reports-api opts in with a Keycloak client policy (the planner and no-sa-agent)"
+REPORTS=$(create_client reports-api reports-api-secret)
+$KCADM create "clients/$REPORTS/authz/resource-server/policy/client" -r "$REALM" \
+  -s name=allowed-requesters -s "clients=[\"$AGENT\",\"$NOSA\"]"
+opt_in_exchange "$REPORTS" '["allowed-requesters"]'
+
+log "Token exchange: billing-api does not opt in"
+create_client billing-api billing-api-secret > /dev/null
+
+log "Token exchange: realm client policy, grant type token-exchange, executor $EXECUTOR"
+$KCADM update client-policies/profiles -r "$REALM" -f - <<JSON
+{ "profiles": [ { "name": "token-exchange-audience-permissions", "description": "Audience permissions decide token exchange",
+    "executors": [ { "executor": "$EXECUTOR", "configuration": {} } ] } ] }
+JSON
+$KCADM update client-policies/policies -r "$REALM" -f - <<'JSON'
+{ "policies": [ { "name": "token-exchange-requests", "enabled": true,
+    "conditions": [ { "condition": "grant-type",
+      "configuration": { "grant_types": ["urn:ietf:params:oauth:grant-type:token-exchange"] } } ],
+    "profiles": ["token-exchange-audience-permissions"] } ] }
+JSON
 
 log "Done"

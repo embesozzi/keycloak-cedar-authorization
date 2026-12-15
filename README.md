@@ -34,6 +34,8 @@ external PDP is required.
   the AuthZEN `context` and checked by Cedar with their declared types.
 - **Users and AI agents**: both are Cedar principals (`Keycloak::User`, `Keycloak::Client`).
 - **Fail closed**: any error results in a deny, never in an allow.
+- **Token exchange by policy** (opt in, Keycloak 26.8+): an API decides who may exchange tokens for it,
+  with its permissions; see [Token Exchange](#token-exchange).
 
 ## How It Works
 
@@ -129,11 +131,79 @@ POST /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/policy/ce
 | `--spi-policy--cedar--user-attributes` | (none) | User attributes exposed as principal tags, separated by commas |
 | `CEDAR_JAVA_FFI_LIB` (environment) | | Path to the cedar-java native library |
 
+## Token Exchange
+
+Keycloak's [standard token exchange](https://www.keycloak.org/securing-apps/token-exchange) decides with
+static configuration: the requester's settings, audience mappers and roles. This extension adds an opt in
+check at runtime: the **audience** (the API the new token is for) decides each exchange with its own
+permissions, of any policy type, Cedar included. Requires Keycloak 26.8; on 26.7 the executor is disabled
+and Keycloak logs a warning at startup.
+
+The full guide, with setup, policy examples and troubleshooting: [`TOKEN_EXCHANGE.md`](TOKEN_EXCHANGE.md).
+
+### How It Works
+
+1. A requester (for example an AI agent) exchanges a user's token for a token for `documents-api`.
+2. Keycloak verifies the subject token and builds the new token, without signing it yet.
+3. The client policy executor `token-exchange-permission-enforcer` checks every audience of the new token
+   that has a resource named `token-exchange`: it evaluates the permissions of that resource with the
+   requester as identity.
+4. If any audience denies, Keycloak returns `403 access_denied`. Audiences without the resource are not
+   checked, so they behave as in plain Keycloak.
+
+In a Cedar policy:
+
+| Exchange | Cedar |
+|----------|-------|
+| Requester | `principal`, a `Keycloak::Client` |
+| Exchange | `action == Keycloak::Action::"token-exchange"` |
+| Audience | `resource`, a `Keycloak::Client` |
+| User of the subject token (absent for a service account token) | `context.user`, a `Keycloak::User` |
+| Scopes of the new token | `context.scopes` |
+| Requested token type | `context.requested_token_type` |
+
+```cedar
+@id("planner-may-exchange")
+permit (
+  principal is Keycloak::Client,
+  action == Keycloak::Action::"token-exchange",
+  resource is Keycloak::Client
+)
+when {
+  principal.clientId == "planner-agent"    // only the planner agent may get tokens for this API
+};
+```
+
+`context.user` allows rules on the user, as in
+[`tests/policies/documents-api/token-exchange.cedar`](tests/policies/documents-api/token-exchange.cedar);
+`context.scopes` allows rules on the scopes of the new token.
+
+### Enable It
+
+1. **Realm**: a client profile with the executor `token-exchange-permission-enforcer`, and a client policy
+   with the condition `grant-type` = `urn:ietf:params:oauth:grant-type:token-exchange` that uses it.
+2. **Audience** (for example `documents-api`), in its Authorization Services: a resource named
+   `token-exchange`, and a **resource permission** on it with the policies that decide.
+3. **Requester**: standard token exchange enabled, and a service account.
+
+See the token exchange section of [`tests/bootstrap.sh`](tests/bootstrap.sh) and
+[`tests/e2e/exchange.sh`](tests/e2e/exchange.sh).
+
+### Things to Know
+
+- Only **resource** permissions on `token-exchange` apply; scope permissions are ignored.
+- The audience's **enforcement mode** applies: with `PERMISSIVE` or `DISABLED`, exchanges without a
+  matching permission are allowed.
+- Exchange and AuthZEN policies of an audience form **one Cedar policy set**: a `forbid` without a
+  condition on the action also blocks exchanges.
+- A Cedar exchange policy needs the audience's `cedar.schema`, as any Cedar policy.
+- `context.scopes` includes default scopes such as `profile`.
+
 ## Installation
 
 | Requirement | Version |
 |-------------|---------|
-| Keycloak | 26.7.0 |
+| Keycloak | 26.7.0 (token exchange: 26.8.0) |
 | cedar-java (bundled) | 4.10.0 |
 | Java | 17 |
 | Platform | Linux (x86_64, aarch64) |

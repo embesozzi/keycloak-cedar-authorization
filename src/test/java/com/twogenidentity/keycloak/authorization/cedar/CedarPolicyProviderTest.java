@@ -1,5 +1,6 @@
 package com.twogenidentity.keycloak.authorization.cedar;
 
+import com.cedarpolicy.model.entity.Entity;
 import com.cedarpolicy.model.policy.PolicySet;
 import org.junit.jupiter.api.Test;
 
@@ -49,6 +50,30 @@ class CedarPolicyProviderTest {
 
         assertTrue(callTool(policies, model, toolAdmin, "list_customers", Map.of()), "tool-admin calls every tool");
         assertFalse(callTool(policies, model, toolAdmin, "delete_customer", Map.of()), "the forbid overrides the permit");
+    }
+
+    @Test
+    void tokenExchangeDecidesOnRequesterAndUser() throws Exception {
+        CedarSchemaModel model = CedarFixture.docs();
+        PolicySet policies = CedarPolicyValidator.validate("token-exchange",
+                file(CedarFixture.RS + "token-exchange.cedar"), model.schema);
+        CedarPrincipal planner = CedarPrincipal.client("id-planner", CedarFixture.PLANNER, true, List.of("support-agent"));
+        CedarPrincipal otherAgent = CedarPrincipal.client("id-other", "other-agent", true, List.of());
+        CedarPrincipal alice = CedarFixture.user("alice", List.of("document-reader"));
+        CedarPrincipal bob = CedarFixture.user("bob", List.of("document-writer"));
+        Entity documentsApi = CedarEntityBuilder.clientEntity("id-docs", "documents-api", true);
+        List<String> read = List.of("openid", "profile", "documents:read");
+
+        assertTrue(exchange(policies, model, planner, alice, read, documentsApi));
+        assertFalse(exchange(policies, model, planner, bob, read, documentsApi), "bob is not a document reader");
+        assertFalse(exchange(policies, model, otherAgent, alice, read, documentsApi), "only the planner");
+    }
+
+    private static boolean exchange(PolicySet policies, CedarSchemaModel model, CedarPrincipal requester,
+            CedarPrincipal user, List<String> scopes, Entity audience) throws Exception {
+        Map<String, Collection<String>> context = Map.of("user", List.of(user.id()), "scopes", scopes);
+        return CedarPolicyProvider.decide(policies, model, requester, audience, "token-exchange", context,
+                CedarEntityBuilder.principalEntities(user)).allowed();
     }
 
     private static boolean callTool(PolicySet policies, CedarSchemaModel model, CedarPrincipal principal,
