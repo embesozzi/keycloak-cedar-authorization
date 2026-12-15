@@ -1,0 +1,44 @@
+name: CI
+
+# Builds and tests every push to main and every pull request
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    # The supported range: the oldest and the newest tested Keycloak. Token exchange needs 26.8.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - keycloak: 26.7.0
+            checks: tests/e2e/evaluate.sh
+          - keycloak: 26.8.2
+            checks: tests/e2e/evaluate.sh && tests/e2e/exchange.sh
+    name: test (Keycloak ${{ matrix.keycloak }})
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: maven
+
+      # Unit tests and the demo stack (make up), then the end-to-end checks of this version
+      - name: Unit and end-to-end tests
+        run: make up && ${{ matrix.checks }}
+        env:
+          CEDAR_ARCH: x86_64
+          KC_VERSION: ${{ matrix.keycloak }}
+
+      - name: Keycloak logs
+        if: failure()
+        run: docker compose -f tests/docker-compose.yml logs keycloak keycloak-bootstrap
