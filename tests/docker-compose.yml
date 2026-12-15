@@ -3,7 +3,7 @@
 # Build the provider first (mvn package), or use `make up`.
 services:
   keycloak:
-    image: quay.io/keycloak/keycloak:${KC_VERSION:-26.7.0}
+    image: quay.io/keycloak/keycloak:${KC_VERSION:-26.8.0}
     container_name: keycloak-cedar
     command:
       - start-dev
@@ -28,7 +28,7 @@ services:
       - 8082:8082
 
   keycloak-bootstrap:
-    image: quay.io/keycloak/keycloak:${KC_VERSION:-26.7.0}
+    image: quay.io/keycloak/keycloak:${KC_VERSION:-26.8.0}
     container_name: keycloak-cedar-bootstrap
     depends_on:
       keycloak:

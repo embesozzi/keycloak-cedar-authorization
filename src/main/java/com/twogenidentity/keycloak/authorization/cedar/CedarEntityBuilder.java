@@ -143,6 +143,26 @@ class CedarEntityBuilder {
         return CedarValues.typed(model.actionContext(action).orElse(Map.of()), values);
     }
 
+    /** {@code Keycloak::Action::"<action>"}, an action of the built-in namespace such as {@code token-exchange}. */
+    static EntityUID builtinActionUid(CedarSchemaModel model, String action) throws CedarException {
+        if (model.builtinActionContext(action).isEmpty()) {
+            throw new CedarException("action '" + action + "' is not declared in namespace " + CedarSchemas.BUILTIN_NAMESPACE);
+        }
+        return euid(CedarSchemas.BUILTIN_NAMESPACE + "::Action", action);
+    }
+
+    static Map<String, Value> builtinContext(CedarSchemaModel model, String action, Map<String, Collection<String>> values) {
+        return CedarValues.typed(model.builtinActionContext(action).orElse(Map.of()), values);
+    }
+
+    /** The resource server's own client as {@code Keycloak::Client}, the resource of a token exchange. */
+    static Entity clientEntity(String id, String clientId, boolean enabled) {
+        return new Entity(euid(TYPE_CLIENT, id),
+                Map.of("clientId", new PrimString(clientId), "enabled", new PrimBool(enabled),
+                        "roles", CedarValues.stringSet(Set.of())),
+                Set.of());
+    }
+
     static EntityUID euid(String type, String id) {
         return new EntityUID(EntityTypeName.parse(type).orElseThrow(
                 () -> new IllegalArgumentException("invalid Cedar entity type '" + type + "'")), id);

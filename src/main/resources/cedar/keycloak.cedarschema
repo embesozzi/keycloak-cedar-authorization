@@ -33,4 +33,17 @@ namespace Keycloak {
     enabled: Bool,
     roles: Set<String>,
   };
+
+  // Token exchange, decided by the token-exchange-permission-enforcer client policy executor: may the
+  // requester (principal) get a token for the audience (resource), for this user, with these scopes?
+  // Used by a Cedar policy attached to the permission of the audience's resource "token-exchange".
+  action "token-exchange" appliesTo {
+    principal: [Client],
+    resource: [Client],
+    context: {
+      user?: User,
+      scopes?: Set<String>,
+      requested_token_type?: String,
+    },
+  };
 }

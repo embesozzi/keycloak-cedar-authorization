@@ -37,9 +37,13 @@ final class CedarPrincipalResolver {
     }
 
     static Optional<CedarPrincipal> resolve(AuthorizationProvider authz, Identity identity, Set<String> userAttributes) {
+        return resolve(authz, identity.getId(), userAttributes);
+    }
+
+    /** A user id (a service account resolves to its client) or a client UUID. */
+    static Optional<CedarPrincipal> resolve(AuthorizationProvider authz, String id, Set<String> userAttributes) {
         KeycloakSession session = authz.getKeycloakSession();
         RealmModel realm = authz.getRealm();
-        String id = identity.getId();
         if (id == null || id.isBlank()) {
             return Optional.empty();
         }

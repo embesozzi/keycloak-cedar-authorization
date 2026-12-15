@@ -21,7 +21,7 @@
     <properties>
         <maven.compiler.release>17</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-        <keycloak.version>26.7.0</keycloak.version>
+        <keycloak.version>26.8.0</keycloak.version>
         <cedar.version>4.10.0</cedar.version>
     </properties>
 

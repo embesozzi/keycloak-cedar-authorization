@@ -59,6 +59,10 @@ final class CedarValues {
                 List<String> elements = new ArrayList<>();
                 values.forEach(v -> elements.addAll(jsonArray(v).orElse(List.of(v))));
                 return Optional.of(stringSet(elements));
+            case USER:
+                // a Keycloak user id; the caller adds the user entity, resolved from the store
+                return first.filter(v -> !v.isBlank())
+                        .map(v -> CedarEntityBuilder.euid(CedarEntityBuilder.TYPE_USER, v));
             default:
                 return Optional.empty();
         }

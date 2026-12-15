@@ -19,7 +19,7 @@ import java.util.Optional;
 final class CedarSchemaModel {
 
     /** Attribute value kinds the builder can fill from Keycloak's string-valued data. */
-    enum Kind { STRING, LONG, BOOL, STRING_SET, OTHER }
+    enum Kind { STRING, LONG, BOOL, STRING_SET, USER, OTHER }
 
     /** Declared attributes by name, and the kind of the type's tags ({@code null} when it has none). */
     record EntityType(Map<String, Kind> attributes, Kind tags) {
@@ -35,13 +35,16 @@ final class CedarSchemaModel {
     final Map<String, EntityType> entityTypes;
     /** Actions of the resource server's namespace, by name, with their declared context attributes. */
     final Map<String, Map<String, Kind>> actionContexts;
+    /** Actions of the built-in {@code Keycloak} namespace (e.g. {@code exchange}), same shape. */
+    final Map<String, Map<String, Kind>> builtinActionContexts;
 
     private CedarSchemaModel(Schema schema, String namespace, Map<String, EntityType> entityTypes,
-            Map<String, Map<String, Kind>> actionContexts) {
+            Map<String, Map<String, Kind>> actionContexts, Map<String, Map<String, Kind>> builtinActionContexts) {
         this.schema = schema;
         this.namespace = namespace;
         this.entityTypes = Collections.unmodifiableMap(entityTypes);
         this.actionContexts = Collections.unmodifiableMap(actionContexts);
+        this.builtinActionContexts = Collections.unmodifiableMap(builtinActionContexts);
     }
 
     String qualify(String name) {
@@ -56,6 +59,10 @@ final class CedarSchemaModel {
         return Optional.ofNullable(actionContexts.get(action));
     }
 
+    Optional<Map<String, Kind>> builtinActionContext(String action) {
+        return Optional.ofNullable(builtinActionContexts.get(action));
+    }
+
     /**
      * Builds the model from the schema's declarations. Schemas are written in the Cedar format;
      * cedar-java has no API to read their declarations, so this reads the JSON form that Cedar
@@ -64,6 +71,7 @@ final class CedarSchemaModel {
     static CedarSchemaModel from(Schema schema, JsonNode json, String namespace) {
         Map<String, EntityType> entityTypes = new HashMap<>();
         Map<String, Map<String, Kind>> actions = new HashMap<>();
+        Map<String, Map<String, Kind>> builtinActions = new HashMap<>();
 
         for (Iterator<Map.Entry<String, JsonNode>> it = json.fields(); it.hasNext(); ) {
             Map.Entry<String, JsonNode> ns = it.next();
@@ -77,15 +85,17 @@ final class CedarSchemaModel {
                 entityTypes.put(ns.getKey() + "::" + type.getKey(),
                         new EntityType(attrs, tags.isMissingNode() ? null : types.kind(tags)));
             }
-            if (ns.getKey().equals(namespace)) {
+            Map<String, Map<String, Kind>> target = ns.getKey().equals(namespace) ? actions
+                    : ns.getKey().equals(CedarSchemas.BUILTIN_NAMESPACE) ? builtinActions : null;
+            if (target != null) {
                 for (Iterator<Map.Entry<String, JsonNode>> a = ns.getValue().path("actions").fields(); a.hasNext(); ) {
                     Map.Entry<String, JsonNode> action = a.next();
                     JsonNode context = action.getValue().path("appliesTo").path("context");
-                    actions.put(action.getKey(), context.isMissingNode() ? Map.of() : types.record(context));
+                    target.put(action.getKey(), context.isMissingNode() ? Map.of() : types.record(context));
                 }
             }
         }
-        return new CedarSchemaModel(schema, namespace, entityTypes, actions);
+        return new CedarSchemaModel(schema, namespace, entityTypes, actions, builtinActions);
     }
 
     /** Resolves Cedar JSON schema type nodes, following common-type references of one namespace. */
@@ -122,6 +132,12 @@ final class CedarSchemaModel {
             }
             String name = "EntityOrCommon".equals(type) || "Entity".equals(type)
                     ? resolved.path("name").asText() : type;
+            // Only the built-in namespace's own declarations (the exchange context's user) are filled with a
+            // user reference; a resource server's entity attributes of type Keycloak::User stay unfilled.
+            String qualified = name.contains("::") ? name : namespace + "::" + name;
+            if (namespace.equals(CedarSchemas.BUILTIN_NAMESPACE) && qualified.equals(CedarEntityBuilder.TYPE_USER)) {
+                return Kind.USER;
+            }
             return primitive(name);
         }
 
